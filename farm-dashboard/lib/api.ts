@@ -6,10 +6,7 @@ import {
 } from "./types";
 
 /**
- * Deterministic pseudo-random generator seeded from a string.
- * Ensures the same coordinates always return the same mock assessment,
- * which makes the demo feel like a real backed-by-data engine rather
- * than random noise on every click.
+ * Deterministic pseudo-random generator seeded from a string (Fallback).
  */
 function seededRandom(seed: string) {
   let h = 1779033703 ^ seed.length;
@@ -68,16 +65,66 @@ ${waterNote}
 Scout weekly for early pest and disease pressure, and re-test soil every two seasons to track how amendments are shifting pH and nutrient balance.`;
 }
 
-/**
- * Simulates a call to an AI land assessment backend. In production this
- * would hit an endpoint that pulls satellite vectors, soil grids (e.g.
- * SoilGrids/ISRIC), and climate normals, then runs a similarity model
- * against a crop suitability library.
- */
-export async function generateAssessment(
+function transformBackendResponse(data: any, locationLabel: string): AssessmentResult {
+  const topCrops: CropMatch[] = (data.top_crops || []).map((c: any) => ({
+    id: c.id,
+    name: c.name,
+    scientificName: c.scientific_name,
+    matchPercent: Math.round(c.match_percent),
+    cycleDays: c.cycle_days,
+    waterNeed: (c.water_need || "moderate") as "low" | "moderate" | "high",
+  }));
+
+  const soil = {
+    phLevel: data.soil_summary?.ph_level ?? 6.5,
+    phRating: (data.soil_summary?.ph_rating || "neutral") as "acidic" | "neutral" | "alkaline",
+    clayPercent: Math.round(data.soil_summary?.clay_percent ?? 25),
+    sandPercent: Math.round(data.soil_summary?.sand_percent ?? 45),
+    siltPercent: Math.round(data.soil_summary?.silt_percent ?? 30),
+    organicMatterPercent: data.soil_summary?.organic_matter_percent ?? 2.5,
+  };
+
+  const microclimate = {
+    meanAnnualRainfallMm: Math.round(data.climate_summary?.mean_annual_rainfall_mm ?? 900),
+    meanTemperatureC: data.climate_summary?.mean_temperature_c ?? 21.0,
+    growingSeasonDays: data.climate_summary?.growing_season_days ?? 180,
+    elevationM: Math.round(data.climate_summary?.elevation_m ?? 1200),
+  };
+
+  const advisoryNarrative = data.advisory_narrative;
+  let advisoryText = "";
+  if (advisoryNarrative && (advisoryNarrative.summary || advisoryNarrative.key_land_limitations?.length)) {
+    const summary = advisoryNarrative.summary || "";
+    const limitations = (advisoryNarrative.key_land_limitations || []).map((l: string) => `• ${l}`).join("\n");
+    const nextSteps = (advisoryNarrative.actionable_next_steps || []).map((s: string) => `• ${s}`).join("\n");
+
+    advisoryText = `**Executive Summary**
+${summary}
+
+**Land & Soil Limitations**
+${limitations}
+
+**Actionable Next Steps**
+${nextSteps}`;
+  } else {
+    advisoryText = buildAdvisory(topCrops[0], soil.phLevel, microclimate.meanAnnualRainfallMm);
+  }
+
+  return {
+    coordinates: { lat: data.coordinates.lat, lng: data.coordinates.lon },
+    locationLabel: data.farm_name || locationLabel,
+    generatedAt: new Date().toISOString(),
+    soil,
+    microclimate,
+    crops: topCrops,
+    advisory: advisoryText,
+  };
+}
+
+function generateMockAssessment(
   coords: Coordinates,
   locationLabel: string
-): Promise<AssessmentResult> {
+): AssessmentResult {
   const rand = seededRandom(`${coords.lat.toFixed(3)},${coords.lng.toFixed(3)}`);
 
   const phLevel = 4.8 + rand() * 3.2; // 4.8 - 8.0
@@ -93,8 +140,6 @@ export async function generateAssessment(
   const growingSeasonDays = Math.round(120 + rand() * 180);
   const elevationM = Math.round(300 + rand() * 2200);
 
-  // Score every crop in the library against this synthetic environment,
-  // then keep the strongest matches.
   const scored = CROP_LIBRARY.map((crop) => {
     let score = 55 + rand() * 20;
     if (crop.waterNeed === "high") score += (meanAnnualRainfallMm - 900) / 40;
@@ -111,7 +156,6 @@ export async function generateAssessment(
       i === 0 ? Math.min(97, Math.max(78, c.matchPercent)) : Math.min(90, Math.max(40, c.matchPercent))
     ),
   }));
-  // ensure descending order after clamping
   top3.sort((a, b) => b.matchPercent - a.matchPercent);
 
   const soil = {
@@ -138,6 +182,41 @@ export async function generateAssessment(
   };
 }
 
+/**
+ * Connects directly to the live FastAPI backend at POST http://localhost:8000/api/v1/analyze.
+ * Falls back to seeded mock generator if backend server is unreachable.
+ */
+export async function generateAssessment(
+  coords: Coordinates,
+  locationLabel: string
+): Promise<AssessmentResult> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/analyze`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        lat: coords.lat,
+        lon: coords.lng,
+        farm_name: locationLabel,
+        year: 2024,
+      }),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      return transformBackendResponse(data, locationLabel);
+    }
+  } catch (err) {
+    console.warn("Backend API unreachable, falling back to local engine:", err);
+  }
+
+  return generateMockAssessment(coords, locationLabel);
+}
+
 /** Small helper to await a fixed delay — used to pace the mock pipeline. */
 export function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -145,8 +224,6 @@ export function wait(ms: number) {
 
 /**
  * Forward geocoding via OpenStreetMap's Nominatim public API.
- * No API key required; respects Nominatim's usage policy (low volume,
- * identifying User-Agent is set by the browser automatically).
  */
 export async function searchLocation(query: string): Promise<LocationResult[]> {
   if (!query.trim()) return [];

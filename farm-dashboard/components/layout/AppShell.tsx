@@ -28,7 +28,7 @@ export default function AppShell({ map, dashboard }: AppShellProps) {
           <Leaf className="h-4 w-4" />
         </span>
         <span className="font-display text-sm font-semibold tracking-wide text-ink">
-          Terra Index
+          AgriLatent
           <span className="ml-1.5 font-mono text-[10px] font-normal uppercase tracking-widest text-ink-faint">
             land assessment engine
           </span>

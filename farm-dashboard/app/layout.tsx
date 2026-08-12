@@ -17,7 +17,7 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Terra Index — AI Land Assessment",
+  title: "AgriLatent — AI Land Assessment",
   description: "AI-powered agricultural land assessment: soil, microclimate, and crop suitability for any parcel on Earth.",
 };
 
