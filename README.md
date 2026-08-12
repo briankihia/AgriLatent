@@ -155,12 +155,12 @@ Agriculture_system/
    ENVIRONMENT=development
 
    # Google Earth Engine Service Account (Optional - Mock fallback active if blank)
-   GEE_SERVICE_ACCOUNT=gee-backend-assessor@agri-latent-system.iam.gserviceaccount.com
+   GEE_SERVICE_ACCOUNT=your-service-account@your-gcp-project.iam.gserviceaccount.com
    GEE_KEY_FILE=service_account_key.json
-   GEE_PROJECT_ID=agri-latent-system
+   GEE_PROJECT_ID=your-gcp-project-id
 
    # Google Gemini API Key (Optional - Rule fallback active if blank)
-   GEMINI_API_KEY=AIzaSy...your-gemini-api-key
+   GEMINI_API_KEY=your-gemini-api-key
    DEFAULT_LLM_PROVIDER=gemini
    ```
 
